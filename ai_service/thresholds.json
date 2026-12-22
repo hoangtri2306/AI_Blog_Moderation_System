@@ -1,0 +1,7 @@
+{
+  "model": "InfoXLM-base (infoxlm.ipynb)",
+  "selected_on": "valid",
+  "metric": "F1 lớp dương, quét đường cong precision-recall trên tập kiểm định",
+  "toxic": 0.95,
+  "spam": 0.947
+}

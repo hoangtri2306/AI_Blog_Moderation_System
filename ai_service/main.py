@@ -5,6 +5,7 @@ Model đã fine-tuned với 2 labels:
   - LABEL_1 (L1): SPAM   - phát hiện spam, quảng cáo rác
 """
 
+import json
 import os
 import sys
 import torch
@@ -49,9 +50,47 @@ def require_api_key(x_api_key: str = Header(default="")) -> None:
     if AI_API_KEY and x_api_key != AI_API_KEY:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
-# Threshold để quyết định label (dựa trên kết quả test)
-SPAM_THRESHOLD = 0.5    # LABEL_1 (L1)
-TOXIC_THRESHOLD = 0.5   # LABEL_0 (L0)
+# Ngưỡng quyết định label: đọc từ tệp cấu hình đi kèm mô hình, KHÔNG ghi cứng.
+# Ngưỡng tối ưu được chọn trên tập kiểm định (quét precision-recall, xem Bảng 4.6).
+DEFAULT_THRESHOLDS = {"toxic": 0.5, "spam": 0.5}
+
+
+def load_thresholds():
+    """Nạp ngưỡng theo thứ tự: AI_THRESHOLDS_FILE -> final_model/thresholds.json
+    -> ai_service/thresholds.json. Thiếu tệp thì dùng mặc định 0,5."""
+    thresholds = dict(DEFAULT_THRESHOLDS)
+    candidates = []
+    env_path = os.environ.get("AI_THRESHOLDS_FILE")
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.append(MODEL_DIR / "thresholds.json")
+    candidates.append(Path(__file__).parent / "thresholds.json")
+
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # tệp hỏng: bỏ qua, thử đường dẫn tiếp theo
+            logger.warning(f"Cannot read thresholds file {path}: {exc}")
+            continue
+        for key in ("toxic", "spam"):
+            value = data.get(key)
+            if isinstance(value, (int, float)) and 0 < float(value) < 1:
+                thresholds[key] = float(value)
+        logger.info(
+            "Thresholds loaded from %s: toxic=%s, spam=%s",
+            path, thresholds["toxic"], thresholds["spam"]
+        )
+        return thresholds
+
+    logger.warning("No thresholds file found, falling back to 0.5 for both labels")
+    return thresholds
+
+
+thresholds = load_thresholds()
+SPAM_THRESHOLD = thresholds["spam"]    # LABEL_1 (L1)
+TOXIC_THRESHOLD = thresholds["toxic"]  # LABEL_0 (L0)
 
 # BUG-016: giới hạn độ dài text tránh DoS (model chỉ nhận 512 tokens, phần dư vô ích)
 MAX_TEXT_LENGTH = 10000
